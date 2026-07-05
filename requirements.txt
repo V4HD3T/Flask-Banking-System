@@ -1,0 +1,11 @@
+# BankCalc v4.0 — Python dependencies
+#
+# Install with:
+#   pip install -r requirements.txt
+#
+# For production deployments replace the Flask development server with a
+# production-grade WSGI server such as Gunicorn:
+#   pip install gunicorn
+#   gunicorn -w 4 app:app
+
+flask>=3.0,<4.0

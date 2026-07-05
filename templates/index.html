@@ -1,0 +1,1113 @@
+{#
+  index.html — BankCalc v4.0 Main Calculator Page
+  =================================================
+  Extends base.html and provides the two-panel layout:
+
+    Left panel  (panel-form)     — Financing type selector, amount & term
+                                   inputs, mode switcher (single / compare).
+    Right panel (panel-results)  — Live results: summary cards, cost-split
+                                   bar chart, collapsible amortisation table,
+                                   and side-by-side comparison output.
+
+  Data flow
+  ---------
+  1. Jinja2 renders the <select> options from the `financing_types` dict that
+     Flask passes in.  Each <option> carries data-* attributes (min/max amount
+     and term, profit rate) so the JS can read constraints without an extra
+     network round-trip.
+  2. On every meaningful input change the JS debounces a POST to /calculate.
+  3. The JSON response is rendered directly into the DOM — no page reload.
+  4. Form values are persisted to sessionStorage so a browser refresh restores
+     the last calculation automatically.
+
+  Accessibility
+  -------------
+  - Inputs use <fieldset>/<legend> instead of bare <br>-separated labels.
+  - All interactive elements have aria-label or aria-describedby annotations.
+  - Error messages use role="alert" + aria-live="assertive" for screen readers.
+  - The amortisation table has a <caption> and proper scope attributes.
+  - The cost-bar visualisation is marked role="img" with an aria-label.
+#}
+{% extends "base.html" %}
+
+{% block title %}Finance Calculator{% endblock %}
+
+{% block content %}
+<div class="page-layout">
+
+    <!-- ══════════════════════════════════════════════════════════════════
+         LEFT PANEL — Input Form
+         Contains: mode switcher, single-calculation form, compare panel.
+         ══════════════════════════════════════════════════════════════════ -->
+    <section class="panel panel-form" aria-labelledby="form-heading">
+
+        <div class="panel-header">
+            <h1 id="form-heading">Finance Calculator</h1>
+            <p class="panel-subtitle">Enter an amount and term to see live results.</p>
+        </div>
+
+        <!-- ── Mode switcher ──────────────────────────────────────────────
+             Toggles between:
+               single  → standard one-scenario form  (#calc-form)
+               compare → two side-by-side mini-forms (#compare-panel)
+             JS handles the visibility swap and sets aria-pressed accordingly.
+        ──────────────────────────────────────────────────────────────────── -->
+        <div class="mode-switcher" role="group" aria-label="Calculation mode">
+            <button class="mode-btn active" data-mode="single"  type="button" aria-pressed="true">
+                Single
+            </button>
+            <button class="mode-btn"        data-mode="compare" type="button" aria-pressed="false">
+                Compare
+            </button>
+        </div>
+
+        <!-- ── Single-calculation form ────────────────────────────────────
+             novalidate disables browser built-in popups; we handle all
+             validation feedback ourselves for better UX consistency.
+        ──────────────────────────────────────────────────────────────────── -->
+        <form id="calc-form" class="calc-form" novalidate aria-label="Finance calculation form">
+
+            <!-- Financing type -->
+            <fieldset class="form-group">
+                <legend class="form-legend">Financing Type</legend>
+                <div class="select-wrapper">
+                    <select
+                        name="financing_type"
+                        id="financing_type"
+                        aria-required="true"
+                        aria-describedby="type-hint"
+                    >
+                        {#
+                          Each <option> embeds the type's constraints as data-*
+                          attributes so JS can update input hints and limits
+                          immediately on change — without a server round-trip.
+                        #}
+                        {% for type_id, details in financing_types.items() %}
+                        <option
+                            value="{{ type_id }}"
+                            data-min-amount="{{ details['min_amount'] }}"
+                            data-max-amount="{{ details['max_amount'] }}"
+                            data-min-term="{{ details['min_term'] }}"
+                            data-max-term="{{ details['max_term'] }}"
+                            data-profit-rate="{{ details['profit_rate'] }}"
+                        >{{ details['name'] }}</option>
+                        {% endfor %}
+                    </select>
+                    <!-- Filled by JS with the selected type's profit rate -->
+                    <span id="type-hint" class="field-hint" aria-live="polite"></span>
+                </div>
+            </fieldset>
+
+            <!-- Principal amount -->
+            <fieldset class="form-group">
+                <legend class="form-legend">Financing Amount</legend>
+                <div class="input-wrapper">
+                    <!--
+                        type="text" + inputmode="numeric" lets us apply Turkish
+                        thousand-separator formatting (1.000.000) while keeping
+                        a numeric keyboard on mobile.  type="number" would
+                        conflict with locale-formatted values.
+                    -->
+                    <label for="principal" class="sr-only">Financing Amount (TRY)</label>
+                    <input
+                        type="text"
+                        id="principal"
+                        name="principal"
+                        inputmode="numeric"
+                        autocomplete="off"
+                        placeholder="0"
+                        aria-required="true"
+                        aria-describedby="principal-hint principal-error"
+                    >
+                    <span class="input-suffix" aria-hidden="true">TL</span>
+                </div>
+                <!-- Populated by JS with "min ₺ – max ₺" range for the selected type -->
+                <span id="principal-hint" class="field-hint" aria-live="polite"></span>
+                <!-- Validation error shown here; role="alert" announces it to screen readers -->
+                <span id="principal-error" class="field-error" role="alert" aria-live="assertive"></span>
+            </fieldset>
+
+            <!-- Repayment term -->
+            <fieldset class="form-group">
+                <legend class="form-legend">Term</legend>
+                <div class="input-wrapper">
+                    <label for="term" class="sr-only">Term (months)</label>
+                    <input
+                        type="number"
+                        id="term"
+                        name="term"
+                        min="1"
+                        step="1"
+                        placeholder="0"
+                        aria-required="true"
+                        aria-describedby="term-hint term-error"
+                    >
+                    <span class="input-suffix" aria-hidden="true">Mo.</span>
+                </div>
+                <!-- Populated by JS with "min – max months" range -->
+                <span id="term-hint"  class="field-hint" aria-live="polite"></span>
+                <span id="term-error" class="field-error" role="alert" aria-live="assertive"></span>
+
+                <!--
+                    Quick-select term shortcuts
+                    ---------------------------
+                    JS generates these buttons dynamically based on the selected
+                    financing type's min/max term range.  Clicking a button sets
+                    the term field and immediately triggers calculation.
+                -->
+                <div class="term-shortcuts" role="group" aria-label="Quick term selection"></div>
+            </fieldset>
+
+            <!-- Form-level error banner (server validation errors land here) -->
+            <div id="form-error" class="error-banner" role="alert" aria-live="assertive" hidden></div>
+
+            <!-- Action buttons -->
+            <div class="form-actions">
+                <button type="submit" class="btn-primary" id="calc-btn">
+                    <span class="btn-text">Calculate</span>
+                    <!-- Spinner shown while the /calculate request is in-flight -->
+                    <span class="btn-spinner" aria-hidden="true" hidden>⟳</span>
+                </button>
+                <button type="button" class="btn-secondary" id="reset-btn" aria-label="Reset form">
+                    Reset
+                </button>
+            </div>
+
+        </form>
+
+        <!-- ── Compare panel ──────────────────────────────────────────────
+             Hidden by default; revealed when the user clicks "Compare".
+             The two .mini-form containers are built entirely by JS
+             (buildCompareForms) to avoid duplicating the option markup.
+        ──────────────────────────────────────────────────────────────────── -->
+        <div id="compare-panel" class="compare-panel" hidden aria-label="Comparison mode">
+
+            <p class="compare-intro">
+                Configure two financing scenarios below and click <strong>Compare</strong>
+                to see a side-by-side breakdown.
+            </p>
+
+            <div class="compare-forms">
+                <div class="compare-col">
+                    <h3 class="compare-col-title">Option A</h3>
+                    <!-- JS injects select + inputs here on first open -->
+                    <div class="mini-form" data-slot="A"></div>
+                </div>
+                <div class="compare-col">
+                    <h3 class="compare-col-title">Option B</h3>
+                    <div class="mini-form" data-slot="B"></div>
+                </div>
+            </div>
+
+            <button class="btn-primary" id="compare-btn" type="button">Compare</button>
+
+        </div>
+
+    </section><!-- /panel-form -->
+
+
+    <!-- ══════════════════════════════════════════════════════════════════
+         RIGHT PANEL — Results
+         aria-live="polite" causes screen readers to announce updates after
+         the user finishes interacting (not mid-keystroke).
+         ══════════════════════════════════════════════════════════════════ -->
+    <section class="panel panel-results" aria-labelledby="results-heading" aria-live="polite">
+
+        <!-- Placeholder — shown until the first successful calculation -->
+        <div id="results-placeholder" class="results-placeholder">
+            <div class="placeholder-icon" aria-hidden="true">📊</div>
+            <p>Fill in the form on the left to see results here.</p>
+        </div>
+
+        <!-- ── Single-calculation results ─────────────────────────────────
+             Hidden until the first /calculate response arrives.
+             All value spans are updated by renderResults() in JS.
+        ──────────────────────────────────────────────────────────────────── -->
+        <div id="results-content" class="results-content" hidden>
+
+            <!-- Header row with print/PDF button -->
+            <div class="results-header">
+                <h2 id="results-heading" class="results-title">Calculation Results</h2>
+                <div class="results-actions">
+                    <button
+                        class="btn-icon-text"
+                        id="print-btn"
+                        type="button"
+                        aria-label="Print results or save as PDF"
+                    >
+                        🖨️ Print / PDF
+                    </button>
+                </div>
+            </div>
+
+            <!-- ── Summary cards ────────────────────────────────────────────
+                 Six key metrics displayed in a responsive 3-column grid.
+                 The "highlight" card (monthly payment) is visually emphasised.
+                 All .card-value elements are updated by renderResults().
+            ────────────────────────────────────────────────────────────────── -->
+            <div class="summary-grid" role="list" aria-label="Result summary">
+
+                <div class="summary-card" role="listitem">
+                    <span class="card-label">Financing Type</span>
+                    <span class="card-value" id="r-type">—</span>
+                </div>
+
+                <!-- Highlighted: the figure users care about most -->
+                <div class="summary-card highlight" role="listitem">
+                    <span class="card-label">Monthly Payment</span>
+                    <span class="card-value" id="r-monthly">—</span>
+                </div>
+
+                <div class="summary-card" role="listitem">
+                    <span class="card-label">Monthly Profit Rate</span>
+                    <span class="card-value" id="r-rate">—</span>
+                </div>
+
+                <div class="summary-card" role="listitem">
+                    <span class="card-label">Total Payable</span>
+                    <span class="card-value" id="r-total">—</span>
+                </div>
+
+                <div class="summary-card" role="listitem">
+                    <span class="card-label">Financed Amount</span>
+                    <span class="card-value" id="r-principal">—</span>
+                </div>
+
+                <div class="summary-card" role="listitem">
+                    <span class="card-label">Total Profit</span>
+                    <span class="card-value" id="r-profit">—</span>
+                </div>
+
+            </div>
+
+            <!-- Business-rule warning box (hidden unless /calculate sets one) -->
+            <div id="warning-box" class="warning-box" role="alert" hidden></div>
+
+            <!-- ── Cost breakdown bar ────────────────────────────────────────
+                 A proportional two-segment horizontal bar showing what fraction
+                 of the total repayment is principal vs profit.
+                 Width percentages are set inline by JS after each calculation.
+            ────────────────────────────────────────────────────────────────── -->
+            <div class="cost-bar-section" aria-label="Principal vs profit breakdown">
+                <p class="cost-bar-label">Cost Breakdown</p>
+                <div class="cost-bar" role="img" aria-label="Cost breakdown bar chart">
+                    <div class="cost-bar-fill principal" id="bar-principal" style="width: 0%">
+                        <span class="bar-label">Principal</span>
+                    </div>
+                    <div class="cost-bar-fill profit" id="bar-profit" style="width: 0%">
+                        <span class="bar-label">Profit</span>
+                    </div>
+                </div>
+                <div class="cost-bar-legend" aria-hidden="true">
+                    <span class="legend-item principal">Principal</span>
+                    <span class="legend-item profit">Profit Share</span>
+                </div>
+            </div>
+
+            <!-- ── Amortisation table ────────────────────────────────────────
+                 Collapsed by default to avoid visual clutter for short terms.
+                 The toggle button flips aria-expanded and uses the hidden
+                 attribute to show/hide the wrapper — no CSS display tricks,
+                 so the content is also hidden from assistive technologies
+                 when collapsed.
+            ────────────────────────────────────────────────────────────────── -->
+            <div class="table-section">
+
+                <!-- Toggle button — aria-expanded reflects open/closed state -->
+                <button
+                    class="table-toggle"
+                    id="table-toggle"
+                    type="button"
+                    aria-expanded="false"
+                    aria-controls="amort-table-wrapper"
+                >
+                    <span>Show Repayment Schedule</span>
+                    <span class="toggle-icon" aria-hidden="true">▼</span>
+                </button>
+
+                <!--
+                    Amortisation table wrapper
+                    --------------------------
+                    role="region" + aria-label makes this a named landmark so
+                    keyboard users can jump to it directly.
+                    The <table> body (#amort-tbody) is populated row-by-row
+                    by renderResults() each time a new calculation arrives.
+                -->
+                <div
+                    id="amort-table-wrapper"
+                    class="amort-table-wrapper"
+                    hidden
+                    role="region"
+                    aria-label="Monthly repayment schedule"
+                >
+                    <div class="table-scroll">
+                        <table class="amort-table" id="amort-table">
+                            <caption class="sr-only">
+                                Monthly repayment schedule showing principal portion,
+                                profit portion, and remaining balance for each instalment.
+                            </caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">Month</th>
+                                    <th scope="col">Payment</th>
+                                    <th scope="col">Principal</th>
+                                    <th scope="col">Profit</th>
+                                    <th scope="col">Balance</th>
+                                </tr>
+                            </thead>
+                            <!-- Rows injected by JS renderResults() -->
+                            <tbody id="amort-tbody"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+            </div><!-- /table-section -->
+
+        </div><!-- /results-content -->
+
+        <!--
+            Compare results container
+            -------------------------
+            Shown only in compare mode. The full comparison table HTML is
+            built and injected by renderCompare() in JS.
+        -->
+        <div id="compare-results" class="compare-results" hidden></div>
+
+    </section><!-- /panel-results -->
+
+</div><!-- /page-layout -->
+{% endblock %}
+
+
+{% block scripts %}
+<script>
+/**
+ * BankCalc v4.0 — Client-side controller
+ * ========================================
+ * Responsibilities:
+ *   1. Input masking       — Turkish locale thousand-separator formatting.
+ *   2. Hint updates        — Sync min/max hints when financing type changes.
+ *   3. Term shortcuts      — Generate quick-select buttons for the term field.
+ *   4. sessionStorage      — Persist and restore form values across reloads.
+ *   5. Debounced AJAX      — Call POST /calculate ~400 ms after the last input.
+ *   6. renderResults()     — Populate summary cards, cost bar, amort table.
+ *   7. Compare mode        — Build mini-forms, call /calculate for each slot,
+ *                            render a side-by-side comparison table.
+ *
+ * No external libraries are used — plain ES6+ with fetch().
+ */
+
+// ── Constants ───────────────────────────────────────────────────────────────
+
+/**
+ * Financing type catalogue injected by Jinja2 at render time.
+ * Used by buildCompareForms() to populate the comparison <select> elements
+ * without needing a separate API call.
+ *
+ * Shape: { "1": { name, profit_rate, min_amount, max_amount, min_term, max_term }, ... }
+ */
+const FINANCING_TYPES = {{ financing_types | tojson }};
+
+
+// ── Formatting helpers ───────────────────────────────────────────────────────
+
+/**
+ * Format a number as Turkish-locale currency with the ₺ symbol.
+ *
+ * @param {number} n — Numeric value to format.
+ * @returns {string}  e.g. "14.939,27 ₺"
+ */
+function formatTRY(n) {
+    return Number(n).toLocaleString('tr-TR', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    }) + ' ₺';
+}
+
+/**
+ * Parse a Turkish-locale formatted number string into a JavaScript float.
+ *
+ * Turkish locale uses '.' as a thousands separator and ',' as a decimal
+ * separator — the opposite of English locale.
+ *
+ * @param {string} val — e.g. "1.250.000" or "1.250,50"
+ * @returns {number}
+ */
+function parseTurkishNumber(val) {
+    return parseFloat(val.replace(/\./g, '').replace(',', '.')) || 0;
+}
+
+
+// ── sessionStorage persistence ───────────────────────────────────────────────
+
+/**
+ * Save the current form values to sessionStorage.
+ * Called after every input event so the state survives a page refresh.
+ */
+function saveSession() {
+    sessionStorage.setItem('bank4_form', JSON.stringify({
+        type:      document.getElementById('financing_type').value,
+        principal: document.getElementById('principal').value,
+        term:      document.getElementById('term').value,
+    }));
+}
+
+/**
+ * Restore form values from sessionStorage (if present) and re-run hints.
+ * Called once on DOMContentLoaded.  A missing or corrupt entry is silently
+ * ignored so the page always starts usably.
+ */
+function loadSession() {
+    try {
+        const saved = JSON.parse(sessionStorage.getItem('bank4_form'));
+        if (!saved) return;
+        document.getElementById('financing_type').value = saved.type      || '';
+        document.getElementById('principal').value       = saved.principal || '';
+        document.getElementById('term').value            = saved.term      || '';
+        updateHints();
+    } catch (_) {
+        // Corrupt sessionStorage — ignore and start fresh
+    }
+}
+
+
+// ── Hint & constraint updates ────────────────────────────────────────────────
+
+/**
+ * Read the selected financing type's constraints from its data-* attributes
+ * and update:
+ *   - The data-min / data-max attributes on the principal input.
+ *   - The min / max attributes on the term input.
+ *   - The hint <span> elements below each field.
+ *   - The quick-select term shortcut buttons.
+ *
+ * This runs on page load and whenever the financing type <select> changes.
+ */
+function updateHints() {
+    const select = document.getElementById('financing_type');
+    const option = select.options[select.selectedIndex];
+    if (!option) return;
+
+    const minAmount  = option.getAttribute('data-min-amount');
+    const maxAmount  = option.getAttribute('data-max-amount');
+    const minTerm    = option.getAttribute('data-min-term');
+    const maxTerm    = option.getAttribute('data-max-term');
+    const profitRate = option.getAttribute('data-profit-rate');
+
+    // Propagate constraints to the input elements so the masking and
+    // server-side validation share the same boundaries
+    const principalInput = document.getElementById('principal');
+    principalInput.setAttribute('data-min', minAmount);
+    principalInput.setAttribute('data-max', maxAmount);
+
+    const termInput = document.getElementById('term');
+    termInput.setAttribute('min', minTerm);
+    termInput.setAttribute('max', maxTerm);
+
+    // Update human-readable hints
+    document.getElementById('type-hint').textContent =
+        `Monthly profit rate: ${profitRate}%`;
+    document.getElementById('principal-hint').textContent =
+        `${Number(minAmount).toLocaleString('tr-TR')} ₺ – ${Number(maxAmount).toLocaleString('tr-TR')} ₺`;
+    document.getElementById('term-hint').textContent =
+        `${minTerm} – ${maxTerm} months`;
+
+    // Rebuild the quick-select term shortcut buttons
+    buildTermShortcuts(parseInt(minTerm, 10), parseInt(maxTerm, 10));
+}
+
+/**
+ * Generate an array of evenly-spaced term shortcut values between min and max.
+ * The step size scales with the overall range so we always produce at most
+ * 6 useful shortcut buttons (avoids button overflow on narrow screens).
+ *
+ * @param {number} min — Minimum allowed term (months).
+ * @param {number} max — Maximum allowed term (months).
+ * @returns {number[]}  Array of term values, always includes max.
+ */
+function generateTermSteps(min, max) {
+    const range = max - min;
+    const steps = [];
+
+    let step;
+    if (range <= 24)  step = 3;
+    else if (range <= 60)  step = 12;
+    else step = 24;
+
+    for (let i = min; i <= max; i += step) steps.push(i);
+    if (!steps.includes(max)) steps.push(max);
+
+    return steps.slice(0, 6); // cap at 6 buttons
+}
+
+/**
+ * Replace the .term-shortcuts container with freshly generated buttons.
+ * Each button sets the term input to its value and immediately triggers
+ * a debounced calculation.
+ *
+ * @param {number} min
+ * @param {number} max
+ */
+function buildTermShortcuts(min, max) {
+    const container = document.querySelector('.term-shortcuts');
+    container.innerHTML = ''; // clear previous buttons
+
+    generateTermSteps(min, max).forEach(function (value) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'shortcut-btn';
+        btn.textContent = `${value} mo.`;
+        btn.setAttribute('aria-label', `Set term to ${value} months`);
+        btn.addEventListener('click', function () {
+            document.getElementById('term').value = value;
+            saveSession();
+            scheduleCalculation();
+        });
+        container.appendChild(btn);
+    });
+}
+
+
+// ── Input masking (principal field) ─────────────────────────────────────────
+
+const principalInput = document.getElementById('principal');
+
+/**
+ * Prevent non-numeric keys from being entered in the principal field.
+ * Allowed: digits (0-9), navigation keys, clipboard shortcuts.
+ * Blocked: letters, symbols, spaces.
+ *
+ * Using keydown (not keypress) so Delete and arrow keys are always allowed.
+ */
+principalInput.addEventListener('keydown', function (e) {
+    const navigationKeys = [
+        'Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'Tab', 'Home', 'End',
+    ];
+    if (navigationKeys.includes(e.key)) return; // always allow
+    if (e.ctrlKey || e.metaKey) return;          // allow Ctrl+C / Ctrl+V etc.
+    if (!/^\d$/.test(e.key)) e.preventDefault(); // block everything non-numeric
+});
+
+/**
+ * Format the principal value with Turkish thousand separators on each input
+ * event and clamp it to the selected financing type's maximum amount.
+ *
+ * Flow:  raw digits → parse integer → clamp to max → re-format with locale
+ */
+principalInput.addEventListener('input', function () {
+    // Strip existing thousand separators before parsing
+    const raw = this.value.replace(/\./g, '');
+    if (raw === '') { this.value = ''; return; }
+
+    const num = parseInt(raw, 10);
+    if (isNaN(num)) { this.value = ''; return; }
+
+    // Enforce the type-specific maximum so the user can't submit out-of-range
+    const max = parseFloat(this.getAttribute('data-max') || Infinity);
+    this.value = (num > max ? max : num).toLocaleString('tr-TR');
+
+    saveSession();
+    scheduleCalculation();
+});
+
+// Term input — simple max clamp, no locale formatting needed
+document.getElementById('term').addEventListener('input', function () {
+    const max = parseInt(this.getAttribute('max') || 9999, 10);
+    if (parseInt(this.value, 10) > max) this.value = max;
+    saveSession();
+    scheduleCalculation();
+});
+
+// Financing type change — refresh all hints and re-calculate
+document.getElementById('financing_type').addEventListener('change', function () {
+    updateHints();
+    clearValidationErrors();
+    saveSession();
+    scheduleCalculation();
+});
+
+
+// ── Debounced calculation trigger ────────────────────────────────────────────
+
+/** Timer ID for the pending debounced calculation (null when idle). */
+let calcTimer = null;
+
+/**
+ * Schedule a calculation 400 ms from now, cancelling any previously
+ * pending call.  This prevents a flood of /calculate requests while the
+ * user is still typing.
+ */
+function scheduleCalculation() {
+    clearTimeout(calcTimer);
+    calcTimer = setTimeout(runCalculation, 400);
+}
+
+
+// ── Validation error helpers ─────────────────────────────────────────────────
+
+/** Clear all field-level and form-level error states. */
+function clearValidationErrors() {
+    document.getElementById('principal-error').textContent = '';
+    document.getElementById('term-error').textContent      = '';
+
+    const formError = document.getElementById('form-error');
+    formError.textContent = '';
+    formError.hidden = true;
+
+    principalInput.removeAttribute('aria-invalid');
+    document.getElementById('term').removeAttribute('aria-invalid');
+}
+
+/**
+ * Display a validation error below a specific field and mark it invalid
+ * for screen readers.
+ *
+ * @param {string} fieldId — ID of the form field (without "-error" suffix).
+ * @param {string} message — Human-readable error description.
+ */
+function showFieldError(fieldId, message) {
+    const errorEl = document.getElementById(fieldId + '-error');
+    if (errorEl) {
+        errorEl.textContent = message;
+        document.getElementById(fieldId).setAttribute('aria-invalid', 'true');
+    }
+}
+
+/**
+ * Display a server-returned validation error in the form-level banner
+ * and hide the results panel to avoid showing stale data.
+ *
+ * @param {string} message
+ */
+function showFormError(message) {
+    const el = document.getElementById('form-error');
+    el.textContent = message;
+    el.hidden = false;
+
+    // Hide results so the user sees the error clearly
+    document.getElementById('results-placeholder').hidden = false;
+    document.getElementById('results-content').hidden = true;
+}
+
+
+// ── AJAX calculation ─────────────────────────────────────────────────────────
+
+/**
+ * Read current form values, POST them to /calculate, and render the response.
+ *
+ * Guard conditions (early return without a network request):
+ *   - Principal field is empty or zero.
+ *   - Term field is empty.
+ *
+ * A loading spinner replaces the button label while the request is in-flight
+ * and is restored (along with re-enabling the button) in the finally block.
+ */
+async function runCalculation() {
+    clearValidationErrors();
+
+    const principal = principalInput.value;
+    const term      = document.getElementById('term').value;
+    const typeId    = document.getElementById('financing_type').value;
+
+    // Skip the request if there's nothing meaningful to calculate yet
+    if (!principal || !term || parseTurkishNumber(principal) === 0) return;
+
+    setButtonLoading(true);
+
+    try {
+        const response = await fetch('/calculate', {
+            method:  'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                financing_type: typeId,
+                principal:      principal,
+                term:           term,
+            }),
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            // Server-side validation error (HTTP 400); display the message
+            showFormError(data.error || 'Calculation failed. Please check your inputs.');
+            return;
+        }
+
+        renderResults(data);
+
+    } catch (networkError) {
+        // Fetch itself failed (no connection, CORS, etc.)
+        showFormError('Could not reach the server. Please try again.');
+    } finally {
+        // Always restore the button, even if an error occurred
+        setButtonLoading(false);
+    }
+}
+
+/**
+ * Toggle the calculate button between its normal and loading states.
+ *
+ * @param {boolean} loading — true to show spinner, false to restore label.
+ */
+function setButtonLoading(loading) {
+    const btn     = document.getElementById('calc-btn');
+    const label   = btn.querySelector('.btn-text');
+    const spinner = btn.querySelector('.btn-spinner');
+
+    label.hidden   = loading;
+    spinner.hidden = !loading;
+    btn.disabled   = loading;
+}
+
+
+// ── Result rendering ─────────────────────────────────────────────────────────
+
+/**
+ * Populate the results panel from a successful /calculate API response.
+ *
+ * Updates in order:
+ *   1. Summary cards (type name, monthly payment, rate, totals).
+ *   2. Cost breakdown bar (proportional width of principal vs profit segments).
+ *   3. Optional warning box.
+ *   4. Amortisation table body (one <tr> per month).
+ *
+ * @param {Object} d — JSON body returned by POST /calculate.
+ */
+function renderResults(d) {
+    // Show the results content, hide the placeholder
+    document.getElementById('results-placeholder').hidden = true;
+    document.getElementById('results-content').hidden     = false;
+
+    // ── 1. Summary cards ──
+    document.getElementById('r-type').textContent      = d.type_name;
+    document.getElementById('r-rate').textContent      = `${d.profit_rate}%`;
+    document.getElementById('r-principal').textContent = formatTRY(d.principal);
+    document.getElementById('r-monthly').textContent   = formatTRY(d.monthly_payment);
+    document.getElementById('r-total').textContent     = formatTRY(d.total_payable);
+    document.getElementById('r-profit').textContent    = formatTRY(d.total_profit);
+
+    // ── 2. Cost breakdown bar ──
+    // Calculate what fraction of total repayment is principal vs profit
+    const principalPct = (d.principal / d.total_payable * 100).toFixed(1);
+    const profitPct    = (100 - parseFloat(principalPct)).toFixed(1);
+
+    const barPrincipal = document.getElementById('bar-principal');
+    const barProfit    = document.getElementById('bar-profit');
+
+    barPrincipal.style.width = principalPct + '%';
+    barPrincipal.setAttribute('aria-label', `Principal: ${principalPct}%`);
+
+    barProfit.style.width = profitPct + '%';
+    barProfit.setAttribute('aria-label', `Profit share: ${profitPct}%`);
+
+    // ── 3. Warning box ──
+    const warningBox = document.getElementById('warning-box');
+    if (d.warning) {
+        warningBox.textContent = '⚠️ ' + d.warning;
+        warningBox.hidden = false;
+    } else {
+        warningBox.hidden = true;
+    }
+
+    // ── 4. Amortisation table ──
+    const tbody = document.getElementById('amort-tbody');
+    tbody.innerHTML = ''; // clear previous rows
+
+    d.schedule.forEach(function (row) {
+        const tr = document.createElement('tr');
+
+        // Highlight the final row's balance cell in green (zero balance)
+        const balanceClass = row.remaining === 0 ? 'zero-balance' : '';
+
+        tr.innerHTML =
+            `<td>${row.month}</td>` +
+            `<td>${formatTRY(row.monthly_payment)}</td>` +
+            `<td>${formatTRY(row.principal_share)}</td>` +
+            `<td>${formatTRY(row.profit_share)}</td>` +
+            `<td class="${balanceClass}">${formatTRY(row.remaining)}</td>`;
+
+        tbody.appendChild(tr);
+    });
+}
+
+
+// ── Amortisation table toggle ────────────────────────────────────────────────
+
+document.getElementById('table-toggle').addEventListener('click', function () {
+    const wrapper  = document.getElementById('amort-table-wrapper');
+    const expanded = this.getAttribute('aria-expanded') === 'true';
+
+    // Toggle visibility (hidden attribute keeps it out of the accessibility tree)
+    wrapper.hidden = expanded;
+    this.setAttribute('aria-expanded', String(!expanded));
+
+    // Update button label and chevron direction
+    this.querySelector('span:first-child').textContent =
+        expanded ? 'Show Repayment Schedule' : 'Hide Repayment Schedule';
+    this.querySelector('.toggle-icon').textContent = expanded ? '▼' : '▲';
+});
+
+
+// ── Form events (submit & reset) ─────────────────────────────────────────────
+
+document.getElementById('calc-form').addEventListener('submit', function (e) {
+    e.preventDefault();           // prevent full page reload
+    clearTimeout(calcTimer);      // cancel any pending debounced call
+    runCalculation();             // run immediately on explicit submit
+});
+
+document.getElementById('reset-btn').addEventListener('click', function () {
+    document.getElementById('principal').value = '';
+    document.getElementById('term').value      = '';
+    clearValidationErrors();
+    sessionStorage.removeItem('bank4_form');
+
+    // Reset results panel to placeholder state
+    document.getElementById('results-placeholder').hidden = false;
+    document.getElementById('results-content').hidden     = true;
+});
+
+
+// ── Print / PDF ──────────────────────────────────────────────────────────────
+
+/**
+ * Trigger the browser's native print dialog.
+ * CSS @media print rules in styles.css hide the form panel and show only
+ * the results so the printout is clean.
+ * The user can choose "Save as PDF" in the print dialog to export.
+ */
+document.getElementById('print-btn').addEventListener('click', function () {
+    window.print();
+});
+
+
+// ── Mode switcher (Single ↔ Compare) ────────────────────────────────────────
+
+document.querySelectorAll('.mode-btn').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+        const selectedMode = this.dataset.mode;
+
+        // Update aria-pressed on all buttons
+        document.querySelectorAll('.mode-btn').forEach(function (b) {
+            b.classList.remove('active');
+            b.setAttribute('aria-pressed', 'false');
+        });
+        this.classList.add('active');
+        this.setAttribute('aria-pressed', 'true');
+
+        const singleForm     = document.getElementById('calc-form');
+        const comparePanel   = document.getElementById('compare-panel');
+        const compareResults = document.getElementById('compare-results');
+        const resultsContent = document.getElementById('results-content');
+        const placeholder    = document.getElementById('results-placeholder');
+
+        if (selectedMode === 'compare') {
+            singleForm.hidden     = true;
+            comparePanel.hidden   = false;
+            resultsContent.hidden = true;
+            compareResults.hidden = false;
+            placeholder.hidden    = true;
+            buildCompareForms();   // lazy-build the mini-forms on first open
+        } else {
+            singleForm.hidden     = false;
+            comparePanel.hidden   = true;
+            compareResults.hidden = true;
+            // Keep results-content as-is so the last calculation is visible
+        }
+    });
+});
+
+
+// ── Compare mode ─────────────────────────────────────────────────────────────
+
+/**
+ * Lazily build the two mini-forms inside the compare panel.
+ * Called the first time the user switches to compare mode.
+ * Idempotent — does nothing if the forms were already built.
+ *
+ * Each mini-form contains:
+ *   - A financing type <select> (options from FINANCING_TYPES).
+ *   - A principal text input with Turkish locale masking.
+ *   - A term number input.
+ */
+function buildCompareForms() {
+    ['A', 'B'].forEach(function (slot) {
+        const container = document.querySelector(`.mini-form[data-slot="${slot}"]`);
+
+        // Skip if already built (idempotency check)
+        if (container.innerHTML.trim()) return;
+
+        // Build <option> elements from the server-injected FINANCING_TYPES map
+        const options = Object.entries(FINANCING_TYPES)
+            .map(function ([id, t]) {
+                return `<option value="${id}">${t.name}</option>`;
+            })
+            .join('');
+
+        container.innerHTML =
+            `<label class="mini-label" for="cmp-type-${slot}">Financing Type</label>` +
+            `<select id="cmp-type-${slot}" class="mini-select" aria-label="Option ${slot} financing type">${options}</select>` +
+
+            `<label class="mini-label" for="cmp-principal-${slot}">Amount (TRY)</label>` +
+            `<div class="input-wrapper">` +
+            `  <input type="text" id="cmp-principal-${slot}" class="mini-input" inputmode="numeric" placeholder="0" aria-label="Option ${slot} financing amount">` +
+            `  <span class="input-suffix" aria-hidden="true">TL</span>` +
+            `</div>` +
+
+            `<label class="mini-label" for="cmp-term-${slot}">Term (months)</label>` +
+            `<div class="input-wrapper">` +
+            `  <input type="number" id="cmp-term-${slot}" class="mini-input" min="1" placeholder="0" aria-label="Option ${slot} term in months">` +
+            `  <span class="input-suffix" aria-hidden="true">Mo.</span>` +
+            `</div>`;
+
+        // Apply the same Turkish thousand-separator masking to the mini principal input
+        const miniPrincipal = document.getElementById(`cmp-principal-${slot}`);
+
+        miniPrincipal.addEventListener('keydown', function (e) {
+            const nav = ['Backspace','Delete','ArrowLeft','ArrowRight','Tab','Home','End'];
+            if (nav.includes(e.key) || e.ctrlKey || e.metaKey) return;
+            if (!/^\d$/.test(e.key)) e.preventDefault();
+        });
+
+        miniPrincipal.addEventListener('input', function () {
+            const raw = this.value.replace(/\./g, '');
+            if (raw === '' || isNaN(parseInt(raw, 10))) { this.value = ''; return; }
+            this.value = parseInt(raw, 10).toLocaleString('tr-TR');
+        });
+    });
+}
+
+/**
+ * Fire parallel /calculate requests for both compare slots and render a
+ * side-by-side comparison table once both resolve.
+ *
+ * Uses a sequential for-of loop (not Promise.all) to keep the code readable
+ * and to handle partial-success cases (one slot valid, one invalid) gracefully.
+ */
+document.getElementById('compare-btn').addEventListener('click', async function () {
+    const results = [];
+
+    for (const slot of ['A', 'B']) {
+        const typeId    = document.getElementById(`cmp-type-${slot}`).value;
+        const principal = document.getElementById(`cmp-principal-${slot}`).value;
+        const term      = document.getElementById(`cmp-term-${slot}`).value;
+
+        // Skip slots with empty inputs rather than sending invalid requests
+        if (!principal || !term) continue;
+
+        try {
+            const res  = await fetch('/calculate', {
+                method:  'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ financing_type: typeId, principal, term }),
+            });
+            const data = await res.json();
+            results.push({ slot, data, ok: res.ok });
+        } catch (_) {
+            results.push({ slot, data: { error: 'Connection error' }, ok: false });
+        }
+    }
+
+    renderCompare(results);
+});
+
+/**
+ * Render the comparison results table from two /calculate responses.
+ * Cells where one option beats the other are highlighted with the
+ * .winner-cell class (green text + check-mark).
+ *
+ * @param {Array<{slot: string, data: Object, ok: boolean}>} results
+ */
+function renderCompare(results) {
+    const container = document.getElementById('compare-results');
+    container.hidden = false;
+
+    // Need exactly two successful results to compare
+    if (results.length < 2) {
+        container.innerHTML = '<p class="compare-empty">Please fill in both options to compare them.</p>';
+        return;
+    }
+
+    const [a, b] = results;
+
+    // If either request failed, show the error message instead of a table
+    if (!a.ok || !b.ok) {
+        const errMsg = (!a.ok ? a.data.error : b.data.error) || 'Calculation error';
+        container.innerHTML = `<p class="error-banner">${errMsg}</p>`;
+        return;
+    }
+
+    const da = a.data;
+    const db = b.data;
+
+    // Determine which option wins on each metric (lower = better)
+    const lowerMonthly = da.monthly_payment <= db.monthly_payment ? 'A' : 'B';
+    const lowerTotal   = da.total_payable   <= db.total_payable   ? 'A' : 'B';
+
+    /**
+     * Helper: return CSS class and tick symbol for the winning slot in a row.
+     * @param {string} winner - 'A' or 'B'
+     * @param {string} slot   - which slot this cell represents
+     */
+    function winnerClass(winner, slot) {
+        return winner === slot ? 'winner-cell' : '';
+    }
+    function tick(winner, slot) {
+        return winner === slot ? ' ✓' : '';
+    }
+
+    container.innerHTML =
+        `<h2 class="compare-title">Comparison Results</h2>` +
+        `<div class="compare-table-wrapper">` +
+        `<table class="compare-table" aria-label="Side-by-side financing comparison">` +
+        `<thead><tr>` +
+        `  <th scope="col">Metric</th>` +
+        `  <th scope="col">Option A</th>` +
+        `  <th scope="col">Option B</th>` +
+        `</tr></thead><tbody>` +
+
+        `<tr><th scope="row">Financing Type</th>` +
+        `  <td>${da.type_name}</td><td>${db.type_name}</td></tr>` +
+
+        `<tr><th scope="row">Amount</th>` +
+        `  <td>${formatTRY(da.principal)}</td><td>${formatTRY(db.principal)}</td></tr>` +
+
+        `<tr><th scope="row">Term</th>` +
+        `  <td>${da.term} mo.</td><td>${db.term} mo.</td></tr>` +
+
+        `<tr><th scope="row">Profit Rate</th>` +
+        `  <td>${da.profit_rate}%</td><td>${db.profit_rate}%</td></tr>` +
+
+        // Monthly payment row — highlight the lower one
+        `<tr><th scope="row">Monthly Payment</th>` +
+        `  <td class="${winnerClass(lowerMonthly,'A')}">${formatTRY(da.monthly_payment)}${tick(lowerMonthly,'A')}</td>` +
+        `  <td class="${winnerClass(lowerMonthly,'B')}">${formatTRY(db.monthly_payment)}${tick(lowerMonthly,'B')}</td></tr>` +
+
+        // Total payable row — highlight the lower one
+        `<tr><th scope="row">Total Payable</th>` +
+        `  <td class="${winnerClass(lowerTotal,'A')}">${formatTRY(da.total_payable)}${tick(lowerTotal,'A')}</td>` +
+        `  <td class="${winnerClass(lowerTotal,'B')}">${formatTRY(db.total_payable)}${tick(lowerTotal,'B')}</td></tr>` +
+
+        `<tr><th scope="row">Total Profit</th>` +
+        `  <td>${formatTRY(da.total_profit)}</td><td>${formatTRY(db.total_profit)}</td></tr>` +
+
+        `</tbody></table></div>` +
+        `<p class="compare-note">✓ marks the more favourable option for that metric.</p>`;
+}
+
+
+// ── Initialisation ───────────────────────────────────────────────────────────
+
+// Set up hints for the default financing type on first load
+updateHints();
+
+// Restore form values from sessionStorage (survives page refresh)
+loadSession();
+
+// If session data was restored, kick off a calculation immediately so the
+// user sees their previous result without having to click Calculate again
+if (document.getElementById('principal').value && document.getElementById('term').value) {
+    scheduleCalculation();
+}
+</script>
+{% endblock %}

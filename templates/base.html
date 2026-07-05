@@ -1,0 +1,118 @@
+{#
+  base.html — BankCalc v4.0 Base Template
+  ========================================
+  Every page in the application extends this template.
+
+  Blocks exposed to child templates
+  ----------------------------------
+  {% block title %}   — Text inserted before " — BankCalc" in the <title> tag.
+  {% block head %}    — Extra <link> or <meta> tags inserted inside <head>.
+  {% block content %} — Main page body, rendered inside <main>.
+  {% block scripts %} — Page-specific JavaScript, inserted before </body>
+                        so that the DOM is fully parsed before scripts run.
+
+  Dark-mode strategy
+  ------------------
+  The chosen theme ('light' | 'dark') is stored in localStorage under the
+  key 'theme'. A small inline <script> runs before any content is painted so
+  that the correct data-theme attribute is applied to <html> without a flash
+  of unstyled content (FOUC). The toggle button in the header updates both
+  the attribute and localStorage on every click.
+#}
+<!DOCTYPE html>
+<html lang="tr" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="BankCalc — Islamic participatory finance instalment calculator with amortisation schedule and side-by-side comparison.">
+
+    <title>{% block title %}Finance Calculator{% endblock %} — BankCalc</title>
+
+    <!-- Google Fonts: Inter for UI text, JetBrains Mono for numeric output -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+        rel="stylesheet"
+    >
+
+    <!-- Application stylesheet -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
+
+    {% block head %}{% endblock %}
+</head>
+<body>
+
+    <!-- ── Site header ──────────────────────────────────────────────────── -->
+    <header class="site-header" role="banner">
+        <div class="header-inner">
+
+            <!-- Logo / home link -->
+            <a href="/" class="logo" aria-label="BankCalc — go to home">
+                <span class="logo-mark" aria-hidden="true">⬡</span>
+                <span class="logo-text">BankCalc</span>
+            </a>
+
+            <!-- Utility controls: theme toggle -->
+            <nav class="header-actions" aria-label="Site utilities">
+                <button
+                    id="theme-toggle"
+                    class="btn-icon"
+                    type="button"
+                    aria-label="Toggle dark / light mode"
+                    title="Toggle theme"
+                >
+                    <!-- Only one icon is visible at a time; controlled via CSS [data-theme] -->
+                    <span class="icon-light" aria-hidden="true">☀️</span>
+                    <span class="icon-dark"  aria-hidden="true">🌙</span>
+                </button>
+            </nav>
+
+        </div>
+    </header>
+
+    <!-- ── Page content (filled by child templates) ─────────────────────── -->
+    <main id="main-content" tabindex="-1">
+        {% block content %}{% endblock %}
+    </main>
+
+    <!-- ── Site footer ──────────────────────────────────────────────────── -->
+    <footer class="site-footer" role="contentinfo">
+        <p>
+            BankCalc v4.0 — For educational purposes only.
+            Results are indicative and do not constitute a binding financial offer.
+        </p>
+    </footer>
+
+    <!--
+        Anti-FOUC theme script
+        ----------------------
+        Runs synchronously before the browser renders anything so the correct
+        [data-theme] is set from the very first paint.  Placed here (not in
+        <head>) so it executes after the HTML parser has the <html> element
+        available, but still before any visible content is laid out.
+    -->
+    <script>
+        (function () {
+            var saved      = localStorage.getItem('theme');
+            var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+            var theme      = saved || (prefersDark ? 'dark' : 'light');
+            document.documentElement.setAttribute('data-theme', theme);
+        }());
+    </script>
+
+    <!-- Page-specific scripts injected by child templates -->
+    {% block scripts %}{% endblock %}
+
+    <!-- Theme toggle handler — wires up the button after the DOM is ready -->
+    <script>
+        document.getElementById('theme-toggle').addEventListener('click', function () {
+            var html    = document.documentElement;
+            var current = html.getAttribute('data-theme');
+            var next    = current === 'dark' ? 'light' : 'dark';
+            html.setAttribute('data-theme', next);
+            localStorage.setItem('theme', next);
+        });
+    </script>
+
+</body>
+</html>

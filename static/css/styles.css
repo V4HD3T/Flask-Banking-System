@@ -1,0 +1,978 @@
+/*
+ * styles.css — BankCalc v4.0
+ * ===========================
+ * Design system for the participatory finance calculator.
+ *
+ * Structure
+ * ---------
+ *  1. CSS custom properties (design tokens)
+ *     1a. Light theme  (default, :root)
+ *     1b. Dark theme   ([data-theme="dark"])
+ *  2. Reset & base
+ *  3. Accessibility utilities
+ *  4. Site header
+ *  5. Theme-toggle button
+ *  6. Page layout (two-panel grid)
+ *  7. Panel shell
+ *  8. Mode switcher (Single / Compare tabs)
+ *  9. Form elements (fieldset, inputs, select, hints, errors)
+ * 10. Term shortcut buttons
+ * 11. Form action buttons (primary, secondary, icon)
+ * 12. Error & warning banners
+ * 13. Results panel
+ * 14. Summary cards grid
+ * 15. Cost breakdown bar
+ * 16. Amortisation table (toggle + scrollable table)
+ * 17. Compare mode (mini-forms + comparison table)
+ * 18. Site footer
+ * 19. Print / PDF styles  (@media print)
+ * 20. Responsive overrides (@media max-width)
+ *
+ * Palette rationale
+ * -----------------
+ * Primary  — Navy  (#1B3A6B): authority, trust (banking context)
+ * Accent   — Teal  (#0E9C8B): positive action, highlights
+ * Profit   — Terracotta (#D35F2E): warm contrast for the profit portion of
+ *            the cost bar; visually distinct from the principal navy.
+ * Surfaces — Near-white / off-black to reduce eye strain vs pure white/black.
+ *
+ * Fonts
+ * -----
+ * Inter         — UI text: labels, buttons, body copy.
+ * JetBrains Mono — Numeric output: monetary values, table cells.
+ *   Using a monospace font for numbers ensures digits align vertically in
+ *   the amortisation table and prevents layout shift as values update.
+ */
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   1a. DESIGN TOKENS — Light theme (default)
+   ════════════════════════════════════════════════════════════════════════════ */
+:root {
+    /* Surfaces */
+    --color-bg:           #F5F6F8;  /* page background */
+    --color-surface:      #FFFFFF;  /* panel / card fill */
+    --color-surface-alt:  #EEF0F4;  /* input backgrounds, table striping */
+    --color-border:       #D8DCE4;  /* borders throughout */
+
+    /* Text */
+    --color-text:         #1A2033;  /* primary readable text */
+    --color-text-muted:   #6B738A;  /* labels, hints, secondary info */
+    --color-text-light:   #9BA3B8;  /* placeholder, disabled, very secondary */
+
+    /* Brand */
+    --color-primary:      #1B3A6B;  /* navy — buttons, headings */
+    --color-primary-hover:#244A8A;
+    --color-accent:       #0E9C8B;  /* teal — focus rings, highlights */
+    --color-accent-light: #E6F7F5;  /* teal tint — highlight card bg */
+
+    /* Data visualisation */
+    --color-profit:       #D35F2E;  /* cost-bar profit segment */
+    --color-profit-bg:    #FDF0EB;
+    --color-principal:    #1B3A6B;  /* cost-bar principal segment (reuses navy) */
+    --color-principal-bg: #EBF0F8;
+
+    /* Semantic states */
+    --color-error:        #C0392B;
+    --color-error-bg:     #FDECEA;
+    --color-warning:      #B7791F;
+    --color-warning-bg:   #FFFBEB;
+    --color-success:      #1A7A50;  /* used on zero-balance table cell */
+
+    /* Elevation */
+    --shadow-sm:  0 1px 3px rgba(0,0,0,.08);
+    --shadow-md:  0 4px 12px rgba(0,0,0,.10);
+    --shadow-lg:  0 8px 24px rgba(0,0,0,.12);
+
+    /* Shape */
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 16px;
+
+    /* Typography */
+    --font-ui:   'Inter', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', 'Courier New', monospace;
+
+    /* Motion */
+    --transition: all .18s ease;
+}
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   1b. DESIGN TOKENS — Dark theme
+   Applied via [data-theme="dark"] on <html> (set by JS from localStorage).
+   ════════════════════════════════════════════════════════════════════════════ */
+[data-theme="dark"] {
+    --color-bg:           #0F1522;
+    --color-surface:      #182030;
+    --color-surface-alt:  #1E2A3D;
+    --color-border:       #2C3A52;
+    --color-text:         #E8ECF4;
+    --color-text-muted:   #8896B0;
+    --color-text-light:   #5A6880;
+
+    --color-primary:      #4A85D4;  /* lighter navy for dark bg readability */
+    --color-primary-hover:#5E96E3;
+    --color-accent:       #12C4AE;
+    --color-accent-light: #0A2E2B;
+
+    --color-profit:       #E8784A;
+    --color-profit-bg:    #2A1810;
+    --color-principal:    #4A85D4;
+    --color-principal-bg: #101E35;
+
+    --color-error:        #E06C5E;
+    --color-error-bg:     #2A1210;
+    --color-warning:      #E5B95A;
+    --color-warning-bg:   #2A2210;
+    --color-success:      #3CB878;
+
+    --shadow-sm:  0 1px 3px rgba(0,0,0,.30);
+    --shadow-md:  0 4px 12px rgba(0,0,0,.35);
+    --shadow-lg:  0 8px 24px rgba(0,0,0,.40);
+}
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   2. RESET & BASE
+   ════════════════════════════════════════════════════════════════════════════ */
+*, *::before, *::after {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+html {
+    font-size: 16px;
+    scroll-behavior: smooth;
+}
+
+body {
+    font-family: var(--font-ui);
+    background: var(--color-bg);
+    color: var(--color-text);
+    line-height: 1.6;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    /* Smooth background/color transition when switching themes */
+    transition: background var(--transition), color var(--transition);
+}
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   3. ACCESSIBILITY UTILITIES
+   ════════════════════════════════════════════════════════════════════════════ */
+
+/* Visually hidden but still accessible to screen readers */
+.sr-only {
+    position: absolute;
+    width: 1px; height: 1px;
+    padding: 0; margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+/* Keyboard focus ring — replaces browser default for consistent cross-browser look */
+:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+    border-radius: var(--radius-sm);
+}
+
+/* Respect the user's OS-level motion preference */
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration:  0.01ms !important;
+    }
+}
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   4. SITE HEADER
+   ════════════════════════════════════════════════════════════════════════════ */
+.site-header {
+    background: var(--color-surface);
+    border-bottom: 1px solid var(--color-border);
+    position: sticky;   /* stays at the top while scrolling */
+    top: 0;
+    z-index: 100;       /* above all panel content */
+    box-shadow: var(--shadow-sm);
+}
+
+.header-inner {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 0 24px;
+    height: 56px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.logo {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    text-decoration: none;
+    color: var(--color-primary);
+    font-weight: 700;
+    font-size: 1.1rem;
+    letter-spacing: -0.01em;
+}
+
+.logo-mark {
+    font-size: 1.4rem;
+    color: var(--color-accent);
+    line-height: 1;
+}
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   5. THEME-TOGGLE BUTTON
+   The two icon spans are always in the DOM; CSS hides the one that doesn't
+   match the current [data-theme] attribute on <html>.
+   ════════════════════════════════════════════════════════════════════════════ */
+.btn-icon {
+    background: none;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    width: 36px; height: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    font-size: 1rem;
+    transition: var(--transition);
+    color: var(--color-text);
+}
+.btn-icon:hover { background: var(--color-surface-alt); }
+
+/* Show only the relevant icon for the current theme */
+[data-theme="light"] .icon-dark  { display: none; }
+[data-theme="dark"]  .icon-light { display: none; }
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   6. PAGE LAYOUT
+   Two-column grid: fixed-width form panel on the left, flexible results on
+   the right.  Collapses to a single column below 900 px.
+   ════════════════════════════════════════════════════════════════════════════ */
+#main-content { flex: 1; }
+
+.page-layout {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 32px 24px;
+    display: grid;
+    grid-template-columns: 400px 1fr;
+    gap: 24px;
+    align-items: start; /* panels don't stretch to match each other's height */
+}
+
+@media (max-width: 900px) {
+    .page-layout { grid-template-columns: 1fr; }
+}
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   7. PANEL SHELL
+   Shared visual container for both left and right panels.
+   ════════════════════════════════════════════════════════════════════════════ */
+.panel {
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    padding: 28px;
+    box-shadow: var(--shadow-sm);
+}
+
+.panel-header { margin-bottom: 24px; }
+
+.panel-header h1 {
+    font-size: 1.4rem;
+    font-weight: 700;
+    color: var(--color-text);
+    letter-spacing: -0.02em;
+}
+
+.panel-subtitle {
+    color: var(--color-text-muted);
+    font-size: .9rem;
+    margin-top: 4px;
+}
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   8. MODE SWITCHER (Single / Compare)
+   Pill-style tab group; the active tab gets a white card lifted above the
+   gray pill background.
+   ════════════════════════════════════════════════════════════════════════════ */
+.mode-switcher {
+    display: flex;
+    background: var(--color-surface-alt);
+    border-radius: var(--radius-md);
+    padding: 4px;
+    margin-bottom: 24px;
+    gap: 4px;
+}
+
+.mode-btn {
+    flex: 1;
+    background: none;
+    border: none;
+    padding: 8px 12px;
+    border-radius: var(--radius-sm);
+    font-family: var(--font-ui);
+    font-size: .85rem;
+    font-weight: 500;
+    color: var(--color-text-muted);
+    cursor: pointer;
+    transition: var(--transition);
+}
+
+/* Active / selected tab */
+.mode-btn.active {
+    background: var(--color-surface);
+    color: var(--color-primary);
+    box-shadow: var(--shadow-sm);
+    font-weight: 600;
+}
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   9. FORM ELEMENTS
+   ════════════════════════════════════════════════════════════════════════════ */
+.calc-form {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+
+/* <fieldset> resets — we use fieldset/legend for semantic grouping but
+   don't want the browser's default box border around them */
+.form-group {
+    border: none;
+    padding: 0;
+}
+
+.form-legend {
+    font-size: .8rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    color: var(--color-text-muted);
+    margin-bottom: 8px;
+    display: block; /* legends are inline by default */
+}
+
+/* Wrapper divs add the suffix label (TL, Mo.) as a positioned overlay */
+.select-wrapper,
+.input-wrapper {
+    position: relative;
+}
+
+/* Base style shared by <select>, text inputs, and number inputs */
+select,
+input[type="text"],
+input[type="number"] {
+    width: 100%;
+    padding: 10px 14px;
+    background: var(--color-surface-alt);
+    border: 1.5px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    font-family: var(--font-ui);
+    font-size: .95rem;
+    color: var(--color-text);
+    transition: var(--transition);
+    appearance: none; /* remove OS-native styling */
+}
+
+/* Custom chevron for <select> via SVG background image */
+select {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236B738A' stroke-width='2'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 12px center;
+    padding-right: 40px; /* make room for the chevron */
+    cursor: pointer;
+}
+
+/* Monospace font for numeric inputs so digits align visually */
+input[type="text"],
+input[type="number"] {
+    font-family: var(--font-mono);
+    padding-right: 48px; /* make room for the currency suffix */
+}
+
+/* Focus state — teal ring replaces the native outline */
+input:focus,
+select:focus {
+    outline: none;
+    border-color: var(--color-accent);
+    background: var(--color-surface);
+    box-shadow: 0 0 0 3px rgba(14, 156, 139, .15);
+}
+
+/* aria-invalid="true" is set by JS when server validation fails */
+input[aria-invalid="true"] {
+    border-color: var(--color-error);
+    box-shadow: 0 0 0 3px rgba(192, 57, 43, .12);
+}
+
+/* "TL" / "Mo." suffix label overlaid on the right side of the input */
+.input-suffix {
+    position: absolute;
+    right: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--color-text-muted);
+    font-size: .85rem;
+    font-weight: 500;
+    pointer-events: none; /* don't intercept clicks meant for the input */
+}
+
+/* Helper text below each field */
+.field-hint {
+    display: block;
+    font-size: .8rem;
+    color: var(--color-text-light);
+    margin-top: 5px;
+}
+
+/* Validation error message (populated by JS showFieldError) */
+.field-error {
+    display: block;
+    font-size: .8rem;
+    color: var(--color-error);
+    margin-top: 5px;
+    font-weight: 500;
+}
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   10. TERM SHORTCUT BUTTONS
+   ════════════════════════════════════════════════════════════════════════════ */
+.term-shortcuts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 10px;
+}
+
+.shortcut-btn {
+    background: var(--color-surface-alt);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    padding: 4px 10px;
+    font-size: .78rem;
+    font-weight: 500;
+    color: var(--color-text-muted);
+    cursor: pointer;
+    transition: var(--transition);
+    font-family: var(--font-ui);
+}
+
+.shortcut-btn:hover {
+    background: var(--color-accent-light);
+    border-color: var(--color-accent);
+    color: var(--color-accent);
+}
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   11. ACTION BUTTONS
+   ════════════════════════════════════════════════════════════════════════════ */
+.form-actions {
+    display: flex;
+    gap: 10px;
+    margin-top: 4px;
+}
+
+/* Primary CTA — navy fill */
+.btn-primary {
+    flex: 1;
+    background: var(--color-primary);
+    color: #FFFFFF;
+    border: none;
+    border-radius: var(--radius-sm);
+    padding: 12px 20px;
+    font-family: var(--font-ui);
+    font-size: .95rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: var(--transition);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+}
+.btn-primary:hover      { background: var(--color-primary-hover); transform: translateY(-1px); box-shadow: var(--shadow-md); }
+.btn-primary:active     { transform: translateY(0); }
+.btn-primary:disabled   { opacity: .6; cursor: not-allowed; transform: none; }
+
+/* Secondary — ghost style */
+.btn-secondary {
+    background: var(--color-surface-alt);
+    color: var(--color-text-muted);
+    border: 1.5px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    padding: 12px 16px;
+    font-family: var(--font-ui);
+    font-size: .9rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: var(--transition);
+}
+.btn-secondary:hover { background: var(--color-surface); color: var(--color-text); }
+
+/* Icon+text button used for Print/PDF */
+.btn-icon-text {
+    background: none;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    padding: 7px 13px;
+    font-size: .82rem;
+    font-weight: 500;
+    color: var(--color-text-muted);
+    cursor: pointer;
+    transition: var(--transition);
+    font-family: var(--font-ui);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.btn-icon-text:hover { background: var(--color-surface-alt); color: var(--color-text); }
+
+/* Spinner shown inside the Calculate button while the request is in-flight */
+.btn-spinner {
+    display: inline-block;
+    animation: spin .7s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   12. ERROR & WARNING BANNERS
+   ════════════════════════════════════════════════════════════════════════════ */
+
+/* Form-level error banner (server validation errors, network failures) */
+.error-banner {
+    background: var(--color-error-bg);
+    border: 1px solid var(--color-error);
+    border-radius: var(--radius-sm);
+    padding: 10px 14px;
+    font-size: .88rem;
+    color: var(--color-error);
+    font-weight: 500;
+}
+
+/* Business-rule warning shown below the summary cards */
+.warning-box {
+    background: var(--color-warning-bg);
+    border: 1px solid var(--color-warning);
+    border-radius: var(--radius-sm);
+    padding: 12px 16px;
+    font-size: .88rem;
+    color: var(--color-warning);
+    margin-top: 16px;
+}
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   13. RESULTS PANEL
+   ════════════════════════════════════════════════════════════════════════════ */
+
+/* Empty state shown before the first calculation */
+.results-placeholder {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 60px 24px;
+    text-align: center;
+    color: var(--color-text-muted);
+    gap: 12px;
+}
+.placeholder-icon {
+    font-size: 2.5rem;
+    opacity: .5;
+}
+
+/* Header row inside the results content area */
+.results-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 20px;
+}
+.results-title {
+    font-size: 1.15rem;
+    font-weight: 700;
+}
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   14. SUMMARY CARDS GRID
+   Responsive 3-column grid; collapses to 2 columns on small screens.
+   ════════════════════════════════════════════════════════════════════════════ */
+.summary-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+    margin-bottom: 20px;
+}
+
+@media (max-width: 600px) {
+    .summary-grid { grid-template-columns: repeat(2, 1fr); }
+}
+
+.summary-card {
+    background: var(--color-surface-alt);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+/* Highlighted card (monthly payment) — teal tint */
+.summary-card.highlight {
+    background: var(--color-accent-light);
+    border-color: var(--color-accent);
+}
+
+.card-label {
+    font-size: .72rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    color: var(--color-text-muted);
+}
+
+/* Monospace font keeps monetary values visually stable as digits update */
+.card-value {
+    font-family: var(--font-mono);
+    font-size: .95rem;
+    font-weight: 500;
+    color: var(--color-text);
+}
+
+/* Larger, accent-coloured value for the highlighted card */
+.summary-card.highlight .card-value {
+    color: var(--color-accent);
+    font-size: 1.05rem;
+    font-weight: 600;
+}
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   15. COST BREAKDOWN BAR
+   A two-segment proportional bar chart (principal | profit).
+   Segment widths are set inline by JS after each calculation.
+   CSS transition animates the width change smoothly.
+   ════════════════════════════════════════════════════════════════════════════ */
+.cost-bar-section { margin-bottom: 20px; }
+
+.cost-bar-label {
+    font-size: .8rem;
+    font-weight: 600;
+    color: var(--color-text-muted);
+    margin-bottom: 8px;
+}
+
+.cost-bar {
+    display: flex;
+    height: 28px;
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    background: var(--color-surface-alt);
+    border: 1px solid var(--color-border);
+}
+
+.cost-bar-fill {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: width .6s ease; /* animate width changes */
+    min-width: 0;
+    overflow: hidden;
+}
+
+.cost-bar-fill.principal { background: var(--color-principal); }
+.cost-bar-fill.profit    { background: var(--color-profit);    }
+
+/* Short label inside each bar segment */
+.bar-label {
+    font-size: .72rem;
+    font-weight: 600;
+    color: white;
+    white-space: nowrap;
+    padding: 0 6px;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, .3);
+}
+
+/* Legend below the bar */
+.cost-bar-legend {
+    display: flex;
+    gap: 16px;
+    margin-top: 8px;
+}
+
+.legend-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: .78rem;
+    color: var(--color-text-muted);
+}
+
+/* Colour swatch before each legend label */
+.legend-item::before {
+    content: '';
+    display: block;
+    width: 12px; height: 12px;
+    border-radius: 3px;
+}
+.legend-item.principal::before { background: var(--color-principal); }
+.legend-item.profit::before    { background: var(--color-profit);    }
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   16. AMORTISATION TABLE
+   ════════════════════════════════════════════════════════════════════════════ */
+.table-section { margin-top: 4px; }
+
+/* Toggle button above the table */
+.table-toggle {
+    width: 100%;
+    background: none;
+    border: 1.5px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: var(--font-ui);
+    font-size: .88rem;
+    font-weight: 600;
+    color: var(--color-text);
+    cursor: pointer;
+    transition: var(--transition);
+}
+.table-toggle:hover { background: var(--color-surface-alt); }
+.toggle-icon        { transition: var(--transition); }
+
+/* Table wrapper with horizontal scroll for narrow viewports */
+.amort-table-wrapper { margin-top: 12px; }
+
+.table-scroll {
+    overflow-x: auto;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--color-border);
+}
+
+.amort-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: .84rem;
+}
+
+/* Column headers */
+.amort-table thead   { background: var(--color-surface-alt); }
+.amort-table th {
+    padding: 10px 14px;
+    text-align: right;
+    font-weight: 600;
+    font-size: .76rem;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    color: var(--color-text-muted);
+    border-bottom: 1.5px solid var(--color-border);
+    white-space: nowrap;
+}
+.amort-table th:first-child { text-align: center; } /* Month column centred */
+
+/* Data cells */
+.amort-table td {
+    padding: 9px 14px;
+    text-align: right;
+    font-family: var(--font-mono); /* monospace for digit alignment */
+    font-size: .83rem;
+    color: var(--color-text);
+    border-bottom: 1px solid var(--color-border);
+}
+.amort-table td:first-child {
+    text-align: center;
+    color: var(--color-text-muted);
+    font-weight: 500;
+}
+.amort-table tbody tr:last-child td { border-bottom: none; }
+.amort-table tbody tr:hover          { background: var(--color-surface-alt); }
+
+/* Subtle alternating row tint */
+.amort-table tbody tr:nth-child(even) { background: rgba(0, 0, 0, .02); }
+[data-theme="dark"] .amort-table tbody tr:nth-child(even) { background: rgba(255, 255, 255, .02); }
+
+/* Final row balance cell — green to signal full repayment */
+.zero-balance {
+    color: var(--color-success) !important;
+    font-weight: 600;
+}
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   17. COMPARE MODE
+   ════════════════════════════════════════════════════════════════════════════ */
+.compare-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+
+.compare-intro {
+    font-size: .88rem;
+    color: var(--color-text-muted);
+}
+
+/* Two-column layout for the mini-form pairs */
+.compare-forms {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+}
+
+/* Column heading with teal underline accent */
+.compare-col-title {
+    font-size: .9rem;
+    font-weight: 700;
+    color: var(--color-primary);
+    margin-bottom: 12px;
+    padding-bottom: 8px;
+    border-bottom: 2px solid var(--color-accent);
+}
+
+/* Mini-form field stack */
+.mini-form  { display: flex; flex-direction: column; gap: 8px; }
+.mini-label { font-size: .78rem; font-weight: 600; color: var(--color-text-muted); }
+.mini-select,
+.mini-input { font-size: .88rem; padding: 8px 12px; }
+
+/* ── Comparison results table ── */
+.compare-results { margin-top: 24px; }
+.compare-title   { font-size: 1.1rem; font-weight: 700; margin-bottom: 16px; }
+
+.compare-table-wrapper {
+    overflow-x: auto;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--color-border);
+}
+
+.compare-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: .88rem;
+}
+
+.compare-table th,
+.compare-table td {
+    padding: 10px 16px;
+    text-align: left;
+    border-bottom: 1px solid var(--color-border);
+}
+
+/* Header row */
+.compare-table thead th {
+    background: var(--color-surface-alt);
+    font-weight: 700;
+}
+
+/* Row header (metric label) */
+.compare-table th[scope="row"] {
+    color: var(--color-text-muted);
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+/* Numeric cells use monospace for alignment */
+.compare-table td { font-family: var(--font-mono); }
+
+.compare-table tbody tr:last-child td { border-bottom: none; }
+
+/* Winning cell — green text + slightly bolder weight */
+.winner-cell {
+    color: var(--color-success);
+    font-weight: 700;
+}
+
+/* Subtle background tint on the winning row */
+.winner-row td { background: rgba(26, 122, 80, .05); }
+[data-theme="dark"] .winner-row td { background: rgba(60, 184, 120, .06); }
+
+.compare-note  { font-size: .78rem; color: var(--color-text-muted); margin-top: 10px; }
+.compare-empty { color: var(--color-text-muted); font-size: .88rem; }
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   18. SITE FOOTER
+   ════════════════════════════════════════════════════════════════════════════ */
+.site-footer {
+    background: var(--color-surface);
+    border-top: 1px solid var(--color-border);
+    padding: 16px 24px;
+    text-align: center;
+    font-size: .78rem;
+    color: var(--color-text-light);
+}
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   19. PRINT / PDF STYLES
+   Hides navigation chrome and the input form; expands the amortisation
+   table so it prints in full regardless of its collapsed state on screen.
+   The user triggers printing via window.print() (Print/PDF button in JS).
+   ════════════════════════════════════════════════════════════════════════════ */
+@media print {
+    /* Hide everything except the results panel */
+    .site-header,
+    .panel-form,
+    .site-footer,
+    .table-toggle,
+    .results-actions,
+    .mode-switcher,
+    .form-actions { display: none !important; }
+
+    body { background: white; color: black; }
+    .page-layout  { display: block; padding: 0; }
+    .panel-results { box-shadow: none; border: none; }
+
+    /* Force the amortisation table wrapper to be visible in print */
+    #amort-table-wrapper { display: block !important; }
+
+    /* Compact table for print */
+    .amort-table th,
+    .amort-table td { padding: 6px 8px; font-size: .78rem; }
+
+    .summary-card { background: #f5f5f5; }
+
+    /* Ensure bar colours print correctly */
+    .cost-bar-fill.principal { background: #1B3A6B !important; print-color-adjust: exact; }
+    .cost-bar-fill.profit    { background: #D35F2E !important; print-color-adjust: exact; }
+
+    @page { margin: 16mm; }
+}
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   20. RESPONSIVE OVERRIDES — Mobile (≤ 480 px)
+   ════════════════════════════════════════════════════════════════════════════ */
+@media (max-width: 480px) {
+    .panel           { padding: 20px 16px; }
+    .header-inner    { padding: 0 16px; }
+    .page-layout     { padding: 16px; gap: 16px; }
+    .summary-grid    { grid-template-columns: 1fr 1fr; }
+    .compare-forms   { grid-template-columns: 1fr; }  /* stack compare columns on mobile */
+}
